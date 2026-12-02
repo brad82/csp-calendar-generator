@@ -9,6 +9,7 @@ mod login;
 mod roster;
 
 use std::env;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -89,9 +90,24 @@ async fn run() -> Result<()> {
     }
     let cal_name = required("ICLOUD_CALENDAR")?;
 
-    let session = Session::login(&cfg.base, &required("CSP_LOGIN")?, &required("CSP_PASSWORD")?)?;
+    let login = required("CSP_LOGIN")?;
+    let session = Session::open(&cfg.base, &login, &required("CSP_PASSWORD")?, cookie_file(&login))?;
     let roster = roster::fetch(&session, &cfg.void_id)?;
     icloud.sync(&cfg, &cal_name, &roster.shifts, &roster.first_name).await
+}
+
+/// Where the CSP session cookie is saved: CSP_COOKIE_FILE, else the user cache dir, keyed by login.
+fn cookie_file(login: &str) -> PathBuf {
+    if let Some(f) = env::var_os("CSP_COOKIE_FILE").filter(|v| !v.is_empty()) {
+        return f.into();
+    }
+    let cache = env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_default();
+    let name: String = login.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.@".contains(c) { c } else { '_' }).collect();
+    cache.join("csp-ical").join(format!("{name}.cookie"))
 }
 
 /// HTTPS client for libdav, with built-in root certificates (no system CA files needed).
